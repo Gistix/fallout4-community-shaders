@@ -33,6 +33,7 @@ namespace cs::features
 		constexpr const wchar_t* kCompositePath = L"Data\\Shaders\\FO4\\PathTracing\\CompositeCS.hlsl";
 		constexpr const wchar_t* kCopyDepthMVPath = L"Data\\Shaders\\FO4\\PathTracing\\CopyDepthMotionVectorsPS.hlsl";
 		constexpr const wchar_t* kFullscreenVSPath = L"Data\\Shaders\\FO4\\FullscreenVS.hlsl";
+		constexpr const wchar_t* kScreenshotPSPath = L"Data\\Shaders\\FO4\\PathTracing\\ScreenshotPS.hlsl";
 
 		using RE::BSGraphics::RenderTargetID;
 
@@ -76,6 +77,22 @@ namespace cs::features
 			std::uint32_t pad[2];
 		};
 
+		// ScreenShot::BufferScreenShot (NG/AE) copies the scene color into the save screenshot target
+		// through ImageSpaceManager. It runs on a job thread that can overlap the next frame's raster
+		// passes, so the live scene color may not be path traced yet; draw from the snapshot instead.
+		constexpr std::uintptr_t kBufferScreenShotCopyCall = 0x3F;  // BufferScreenShot, 1.11.191
+		constexpr std::uint32_t kMainLogical = 1;
+		struct BufferScreenShot_Copy
+		{
+			static void thunk(std::uint32_t a_source, std::uint32_t a_target, bool a_dynamicResolution)
+			{
+				if (a_source == kMainLogical && PathTracing::GetSingleton()->WriteScreenshot(a_target))
+					return;
+				func(a_source, a_target, a_dynamicResolution);
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
 	}
 
 	PathTracing* PathTracing::GetSingleton()
@@ -108,6 +125,16 @@ namespace cs::features
 			return;
 		}
 
+		// Save screenshots read an end-of-frame snapshot rather than the live scene color.
+		if (!REX::FModule::IsRuntimeOG()) {
+			const auto site = REL::Relocation<std::uintptr_t>(REL::ID(2229159)).address() + kBufferScreenShotCopyCall;
+			if (*reinterpret_cast<const std::uint8_t*>(site) == 0xE8 && cs::engine::RegisterPostImagespace(*this, [this] { SnapshotScene(); })) {
+				stl::write_thunk_call<BufferScreenShot_Copy>(site);
+			} else {
+				L->warn("Save screenshot hook unavailable; save screenshots may show the raster scene.");
+			}
+		}
+
 		// The sky hemisphere CERT samples on ray misses comes from the engine reflection cube.
 		if (!cs::engine::RegisterSkyReflectionCubeConsumer(*this, "PathTracing", [this] { return IsEnabled() && _resourcesReady; }))
 			L->warn("Sky reflection cube unavailable; the path traced sky stays black.");
@@ -134,7 +161,8 @@ namespace cs::features
 			_compositeCS = cs::util::CompileComputeShader("PathTracing/Composite.CS", kCompositePath);
 			_fullscreenVS = cs::util::CompileVertexShader("PathTracing/Fullscreen.VS", kFullscreenVSPath);
 			_copyDepthMVPS = cs::util::CompilePixelShader("PathTracing/CopyDepthMotionVectors.PS", kCopyDepthMVPath);
-			if (!_cubeToHemiCS || !_compositeCS || !_fullscreenVS || !_copyDepthMVPS) {
+			_screenshotPS = cs::util::CompilePixelShader("PathTracing/Screenshot.PS", kScreenshotPSPath);
+			if (!_cubeToHemiCS || !_compositeCS || !_fullscreenVS || !_copyDepthMVPS || !_screenshotPS) {
 				Disable("Path Tracing shaders failed to compile.");
 				return;
 			}
@@ -300,6 +328,9 @@ namespace cs::features
 		copyBufferDesc.Usage = D3D11_USAGE_DEFAULT;
 		copyBufferDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
 		DX::ThrowIfFailed(_device11->CreateBuffer(&copyBufferDesc, nullptr, _copyDepthMVCB.put()));
+		D3D11_BUFFER_DESC screenshotBufferDesc = copyBufferDesc;
+		screenshotBufferDesc.ByteWidth = 4 * sizeof(float);
+		DX::ThrowIfFailed(_device11->CreateBuffer(&screenshotBufferDesc, nullptr, _screenshotCB.put()));
 
 		// Same format as the scene color so the result copies straight back.
 		auto compositeDesc = sceneDesc;
@@ -563,8 +594,8 @@ namespace cs::features
 		_worldFrame = false;
 		auto* context = _context11.get();
 		try {
-
 			Composite(context);
+			_composited = true;
 			CopyDepthAndMotionVectors(context);
 			_counters.executions.fetch_add(1, std::memory_order_relaxed);
 		} catch (const std::exception& error) {
@@ -658,6 +689,68 @@ namespace cs::features
 		auto* buffer = _copyDepthMVCB.get();
 		a_context->PSSetConstantBuffers(0, 1, &buffer);
 		a_context->Draw(3, 0);
+	}
+
+	void PathTracing::SnapshotScene()
+	{
+		auto* frame = std::exchange(_composited, false) ? cs::engine::ResolveRenderTarget(RenderTargetID::kFrameBuffer) : nullptr;
+		winrt::com_ptr<ID3D11Resource> resource;
+		if (frame && frame->rtView)
+			reinterpret_cast<ID3D11RenderTargetView*>(frame->rtView)->GetResource(resource.put());
+		const auto source = resource.try_as<ID3D11Texture2D>();
+		if (!source)
+			return;
+		const auto desc = Describe(source.get());
+		std::scoped_lock lock(_snapshotLock);
+		const auto current = _snapshot ? Describe(_snapshot.get()) : D3D11_TEXTURE2D_DESC{};
+		if (current.Width != desc.Width || current.Height != desc.Height || current.Format != desc.Format) {
+			const D3D11_TEXTURE2D_DESC snapshotDesc{ .Width = desc.Width, .Height = desc.Height, .MipLevels = 1, .ArraySize = 1,
+				.Format = desc.Format, .SampleDesc = { 1, 0 }, .Usage = D3D11_USAGE_DEFAULT, .BindFlags = D3D11_BIND_SHADER_RESOURCE };
+			_snapshotSRV = nullptr;
+			_snapshot = nullptr;
+			if (FAILED(_device11->CreateTexture2D(&snapshotDesc, nullptr, _snapshot.put())) ||
+				FAILED(_device11->CreateShaderResourceView(_snapshot.get(), nullptr, _snapshotSRV.put()))) {
+				_snapshotSRV = nullptr;
+				return;
+			}
+		}
+		_context11->CopyResource(_snapshot.get(), source.get());
+	}
+
+	bool PathTracing::WriteScreenshot(std::uint32_t a_target)
+	{
+		auto* target = cs::engine::ResolveRenderTarget(static_cast<RenderTargetID>(a_target));
+		auto* rtv = target ? reinterpret_cast<ID3D11RenderTargetView*>(target->rtView) : nullptr;
+		std::scoped_lock lock(_snapshotLock);
+		if (!rtv || !_snapshotSRV || !_resourcesReady || !IsEnabled())
+			return false;
+
+		const auto desc = Describe(reinterpret_cast<ID3D11Texture2D*>(target->texture));
+		const float constants[4] = { 1.0f / desc.Width, 1.0f / desc.Height, 0.0f, 0.0f };
+		const D3D11_VIEWPORT viewport{ 0.0f, 0.0f, static_cast<float>(desc.Width), static_cast<float>(desc.Height), 0.0f, 1.0f };
+		auto* context = _context11.get();
+		cs::render::ScopedContextState scope(context, _passState.get());
+		context->UpdateSubresource(_screenshotCB.get(), 0, nullptr, constants, 0, 0);
+		context->RSSetViewports(1, &viewport);
+		context->RSSetState(_rasterizerState.get());
+		context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		context->OMSetRenderTargets(1, &rtv, nullptr);
+		context->OMSetDepthStencilState(nullptr, 0);
+		context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+		context->VSSetShader(_fullscreenVS.get(), nullptr, 0);
+		context->PSSetShader(_screenshotPS.get(), nullptr, 0);
+		ID3D11ShaderResourceView* srv = _snapshotSRV.get();
+		auto* sampler = _linearSampler.get();
+		auto* buffer = _screenshotCB.get();
+		context->PSSetShaderResources(0, 1, &srv);
+		context->PSSetSamplers(0, 1, &sampler);
+		context->PSSetConstantBuffers(0, 1, &buffer);
+		context->Draw(3, 0);
+		// _passState keeps its bindings; release the target and snapshot for later passes.
+		srv = nullptr;
+		context->PSSetShaderResources(0, 1, &srv);
+		context->OMSetRenderTargets(0, nullptr, nullptr);
+		return true;
 	}
 
 	void PathTracing::DrawSettings()

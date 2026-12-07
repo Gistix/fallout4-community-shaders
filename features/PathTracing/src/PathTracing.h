@@ -12,6 +12,7 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <utility>
 
@@ -45,6 +46,10 @@ namespace cs::features
 		bool HasDebugUI() const override { return true; }
 		void DrawDebug() override;
 
+		// Save-screenshot job thread, under Renderer::Lock: draws the last path traced frame into the
+		// engine's logical a_target. False leaves the copy to the engine.
+		bool WriteScreenshot(std::uint32_t a_target);
+
 	private:
 		PathTracing() = default;
 
@@ -74,6 +79,8 @@ namespace cs::features
 		void UpdateSkyHemisphere(ID3D11DeviceContext* a_context);
 		void Composite(ID3D11DeviceContext* a_context);
 		void CopyDepthAndMotionVectors(ID3D11DeviceContext* a_context);
+		// Render thread, after imagespace on frames that composited: keeps the tonemapped frame for save screenshots.
+		void SnapshotScene();
 		void Disable(std::string a_reason) noexcept;
 
 		settings::LiveSettings<path_tracing::kSchema> _live{ { .finalize = [this](const Settings&) { _settingsDirty.store(true, std::memory_order_release); } } };
@@ -122,6 +129,15 @@ namespace cs::features
 		winrt::com_ptr<ID3D11RasterizerState> _rasterizerState;
 		winrt::com_ptr<ID3D11SamplerState> _linearSampler;
 		winrt::com_ptr<ID3DDeviceContextState> _passState;
+
+		// The save screenshot copies the scene color on a job thread that can overlap the next frame's
+		// raster passes, before the composite; it scales this end-of-frame frame buffer copy instead.
+		std::mutex _snapshotLock;  // the job thread reads the snapshot while the render thread may refresh it
+		winrt::com_ptr<ID3D11Texture2D> _snapshot;
+		winrt::com_ptr<ID3D11ShaderResourceView> _snapshotSRV;
+		winrt::com_ptr<ID3D11PixelShader> _screenshotPS;
+		winrt::com_ptr<ID3D11Buffer> _screenshotCB;
+		bool _composited = false;  // render thread: this Render_UI composited path tracing
 
 		cert::Float2 _lastJitter;
 		bool _loggedJitterRange = false;
