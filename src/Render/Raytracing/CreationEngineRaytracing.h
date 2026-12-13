@@ -385,6 +385,46 @@ namespace cs::render::cert
 	static_assert(sizeof(FeatureData::ExponentialHeightFogSettings) == 192);
 	static_assert(sizeof(FeatureData) == 752);  // CERT drops updates of any other size
 
+	// GPU Driven Renderer (CERT src/Types/RasterSettings.h): CERT draws the depth prepass, the deferred G-buffer
+	// and the sun and spot light shadow maps of the geometry it owns; the game skips those registrations.
+	struct RasterSettings
+	{
+		bool enabled = false;
+		bool occlusionCulling = true;
+	};
+
+	// ID3D12Resource of textures shared with D3D11, opened on CERT's device.
+	struct RasterTargets
+	{
+		void* albedo = nullptr;
+		void* normal = nullptr;
+		void* material = nullptr;
+		void* auxA = nullptr;
+		void* specTint = nullptr;
+		void* motionVectors = nullptr;
+		void* depth = nullptr;        // R32_FLOAT, unordered access
+		void* shadowDepth = nullptr;  // R32_FLOAT array, unordered access
+	};
+
+	inline constexpr std::uint32_t kMaxRasterShadowViews = 12;
+
+	// CERT drew this shadow map into slice `slice` of RasterTargets::shadowDepth, inside `viewport`.
+	struct RasterShadowView
+	{
+		void* light = nullptr;  // RE::BSShadowLight*
+		std::uint32_t depthStencilTarget = 0;
+		std::uint32_t arraySlice = 0;
+		std::uint32_t slice = 0;
+		std::int32_t viewport[4]{};  // left, right, top, bottom
+	};
+	static_assert(sizeof(RasterShadowView) == 40);
+
+	struct RasterOutputs
+	{
+		std::uint32_t shadowViewCount = 0;
+		RasterShadowView shadowViews[kMaxRasterShadowViews]{};
+	};
+
 	struct RendererSettings
 	{
 		bool useRayQuery = true;
@@ -416,6 +456,9 @@ namespace cs::render::cert
 		using ReloadShadersFn = void (*)();
 		using UpdateFeatureDataFn = void (*)(void*, std::uint32_t);
 		using GetRRInputFn = void (*)(void*& diffuseAlbedo, void*& specularAlbedo, void*& specularHitDistance);
+		using UpdateRasterSettingsFn = void (*)(RasterSettings);
+		using SetRasterTargetsFn = void (*)(const RasterTargets&);
+		using GetRasterOutputsFn = void (*)(RasterOutputs&);
 
 		HMODULE module = nullptr;
 		InitializeRendererFn InitializeRenderer = nullptr;
@@ -436,6 +479,12 @@ namespace cs::render::cert
 		ReloadShadersFn ReloadShaders = nullptr;
 		UpdateFeatureDataFn UpdateFeatureData = nullptr;
 		GetRRInputFn GetRRInput = nullptr;
+		// GPU Driven Renderer; all three or none.
+		UpdateRasterSettingsFn UpdateRasterSettings = nullptr;
+		SetRasterTargetsFn SetRasterTargets = nullptr;
+		GetRasterOutputsFn GetRasterOutputs = nullptr;
+
+		[[nodiscard]] bool HasRaster() const noexcept { return UpdateRasterSettings && SetRasterTargets && GetRasterOutputs; }
 
 		static constexpr const wchar_t* kModuleName = L"CreationEngineRaytracing.dll";
 
@@ -474,6 +523,9 @@ namespace cs::render::cert
 			load(ReloadShaders, "ReloadShaders");
 			load(UpdateFeatureData, "UpdateFeatureData");
 			load(GetRRInput, "GetRRInput");
+			load(UpdateRasterSettings, "UpdateRasterSettings");
+			load(SetRasterTargets, "SetRasterTargets");
+			load(GetRasterOutputs, "GetRasterOutputs");
 			return true;
 		}
 	};

@@ -75,7 +75,10 @@ namespace cs::render::raytracing
 		}
 
 		// The sky hemisphere CERT samples on ray misses comes from the engine reflection cube.
-		if (!cs::engine::RegisterSkyReflectionCubeConsumer("Raytracing", [this] { return _resourcesReady && SelectClient(); }, true))
+		if (!cs::engine::RegisterSkyReflectionCubeConsumer("Raytracing", [this] {
+				const auto* client = _resourcesReady ? SelectClient() : nullptr;
+				return client && client->mode != cert::Mode::kNone;
+			}, true))
 			L->warn("Sky reflection cube unavailable; the raytraced sky stays black.");
 
 		temporal::ray_reconstruction::SetSource([this] { return RayReconstructionInputs(); });
@@ -260,6 +263,7 @@ namespace cs::render::raytracing
 		const auto settings = BuildSettings();
 		_denoiser = settings.general.denoiser;
 		_api.Initialize(settings);
+		PushRasterSettings();
 		PushFeatureData();
 		_api.SetSharedTextures(_albedo->resource12.get(), _normalRoughness->resource12.get(), _material->resource12.get());
 
@@ -320,10 +324,21 @@ namespace cs::render::raytracing
 
 	const Client* Runtime::SelectClient() const
 	{
-		// Path tracing already contains global illumination, so it takes precedence.
+		// Path tracing already contains global illumination, so it takes precedence; the GPU Driven Renderer
+		// (kNone) runs only when neither traces.
+		const auto rank = [](cert::Mode a_mode) {
+			switch (a_mode) {
+			case cert::Mode::kPathTracing:
+				return 2;
+			case cert::Mode::kGlobalIllumination:
+				return 1;
+			default:
+				return 0;
+			}
+		};
 		const Client* selected = nullptr;
 		for (const auto& client : _clients) {
-			if (client.wantsTrace() && (!selected || client.mode == cert::Mode::kPathTracing))
+			if (client.wantsTrace() && (!selected || rank(client.mode) > rank(selected->mode)))
 				selected = &client;
 		}
 		return selected;
@@ -341,6 +356,7 @@ namespace cs::render::raytracing
 		const auto settings = BuildSettings();
 		_denoiser = settings.general.denoiser;
 		_api.UpdateSettings(settings);
+		PushRasterSettings();
 		PushFeatureData();
 	}
 
@@ -367,6 +383,17 @@ namespace cs::render::raytracing
 			return;
 		auto data = _served->buildFeatureData ? _served->buildFeatureData() : cert::FeatureData{};
 		_api.UpdateFeatureData(&data, static_cast<std::uint32_t>(sizeof(data)));
+	}
+
+	void Runtime::PushRasterSettings()
+	{
+		if (!_api.HasRaster())
+			return;
+		// Off unless the served client draws with it: nothing may be culled from the game's raster otherwise.
+		cert::RasterSettings settings{};
+		if (_served && _served->buildRasterSettings)
+			settings = _served->buildRasterSettings();
+		_api.UpdateRasterSettings(settings);
 	}
 
 	bool Runtime::RayReconstructionAvailable() const
@@ -409,7 +436,9 @@ namespace cs::render::raytracing
 		try {
 			UpdateJitter();
 			_api.UpdateCamera();
-			UpdateSkyHemisphere();
+			// The GPU Driven Renderer casts no rays.
+			if (_served->mode != cert::Mode::kNone)
+				UpdateSkyHemisphere();
 			if (_served->mode == cert::Mode::kGlobalIllumination && !ConvertGBuffer())
 				return false;
 

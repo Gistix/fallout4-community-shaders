@@ -20,7 +20,8 @@
 // D3D11/D3D12 handoff, CERT's inputs and its outputs; features own what happens around the trace.
 namespace cs::render::raytracing
 {
-	// CERT runs one mode at a time, so each frame serves one client.
+	// CERT runs one mode at a time, so each frame serves one client. A kNone client runs CERT without
+	// tracing, for the GPU Driven Renderer.
 	struct Client
 	{
 		cert::Mode mode = cert::Mode::kNone;
@@ -29,6 +30,8 @@ namespace cs::render::raytracing
 		std::function<cert::Settings()> buildSettings;
 		// Optional; CERT reads zeros without it.
 		std::function<cert::FeatureData()> buildFeatureData;
+		// Optional; the GPU Driven Renderer stays off without it, and while another client is served.
+		std::function<cert::RasterSettings()> buildRasterSettings;
 	};
 
 	class Runtime
@@ -60,7 +63,12 @@ namespace cs::render::raytracing
 		// G-buffer, so its client calls this after the deferred prepass.
 		[[nodiscard]] bool Trace();
 
+		// CERT's exports, for a client's own calls (the raster targets and outputs).
+		[[nodiscard]] const cert::Api& Api() const noexcept { return _api; }
+
 		[[nodiscard]] ID3D11Device5* Device() const noexcept { return _device11.get(); }
+		// CERT's device, for textures shared with it.
+		[[nodiscard]] ID3D12Device5* Device12() const noexcept { return _device12.get(); }
 		[[nodiscard]] ID3D11DeviceContext4* Context() const noexcept { return _context11.get(); }
 		// The traced top-left region of the screen-sized targets.
 		[[nodiscard]] std::uint32_t Width() const noexcept { return _width; }
@@ -93,6 +101,7 @@ namespace cs::render::raytracing
 		void ApplySettings();
 		[[nodiscard]] cert::Settings BuildSettings() const;
 		void PushFeatureData();
+		void PushRasterSettings();
 		void UpdateJitter();
 		void UpdateSkyHemisphere();
 		// False without this frame's camera or G-buffer.

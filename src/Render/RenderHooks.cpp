@@ -58,6 +58,7 @@ namespace cs::engine
 		bool EnsureCommandBufferRouteInstalled();
 		bool EnsureResetStateInstalled();
 		bool EnsureShadowLightRenderInstalled(ShadowLightKind a_kind);
+		bool EnsurePrepassHoldInstalled();
 
 		template <class Callback>
 		struct BasicHookPoint
@@ -72,6 +73,7 @@ namespace cs::engine
 
 		HookPoint g_postDeferredPrePass{ "PostDeferredPrePass", {}, EnsureDeferredPrePassInstalled };
 		HookPoint g_preDeferredPrePass{ "PreDeferredPrePass", {}, EnsureDeferredPrePassInstalled };
+		HookPoint g_preWorldPrepassBatches{ "PreWorldPrepassBatches", {}, EnsurePrepassHoldInstalled };
 		HookPoint g_preDeferredLightsImpl{ "PreDeferredLightsImpl", {}, EnsureDeferredLightsImplInstalled };
 		HookPoint g_postDeferredLightsImpl{ "PostDeferredLightsImpl", {}, EnsureDeferredLightsImplInstalled };
 		HookPoint g_preDeferredComposite{ "PreDeferredComposite", {}, EnsureDeferredCompositeInstalled };
@@ -509,6 +511,7 @@ namespace cs::engine
 			{
 				for (auto& hold : g_prepassHolds)
 					hold.held.clear();
+				Dispatch(g_preWorldPrepassBatches, "World prepass batches pre");
 				const util::ScopedValue phase{ g_insideWorldPrepassBatch, true };
 				func(a_accumulator, a_shaderType, a_alpha, a_group);
 			}
@@ -971,6 +974,7 @@ namespace cs::engine
 
 	CS_DEFINE_RENDER_HOOK(RegisterPostDeferredPrePass, g_postDeferredPrePass)
 	CS_DEFINE_RENDER_HOOK(RegisterPreDeferredPrePass, g_preDeferredPrePass)
+	CS_DEFINE_RENDER_HOOK(RegisterPreWorldPrepassBatches, g_preWorldPrepassBatches)
 	CS_DEFINE_RENDER_HOOK(RegisterPreDeferredLightsImpl, g_preDeferredLightsImpl)
 	CS_DEFINE_RENDER_HOOK(RegisterPostDeferredLightsImpl, g_postDeferredLightsImpl)
 	CS_DEFINE_RENDER_HOOK(RegisterPreDeferredComposite, g_preDeferredComposite)

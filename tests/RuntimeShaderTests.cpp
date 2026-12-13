@@ -67,6 +67,8 @@ namespace
 			{ "FO4/Raytracing/ConvertGBufferCS.hlsl" },
 			{ "FO4/PathTracing/CompositeCS.hlsl" },
 			{ "FO4/PathTracing/CopyDepthMotionVectorsPS.hlsl", "ps_5_0" },
+			{ "FO4/GPUDrivenRenderer/RasterMergeGBufferPS.hlsl", "ps_5_0" },
+			{ "FO4/GPUDrivenRenderer/RasterMergeShadowPS.hlsl", "ps_5_0" },
 
 			{ "LightLimitFix/ClusterBuildingCS.hlsl" },
 			{ "LightLimitFix/ClusterCullingCS.hlsl" },

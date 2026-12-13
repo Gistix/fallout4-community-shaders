@@ -52,6 +52,9 @@ namespace cs::engine
 
 	CS_DECLARE_RENDER_HOOK(RegisterPostDeferredPrePass);
 	CS_DECLARE_RENDER_HOOK(RegisterPreDeferredPrePass);
+	// Inside the deferred prepass, before the world opaque batches: G-buffer targets bound and cleared, Z-prepass
+	// depth set. The first-person batches are not bracketed.
+	CS_DECLARE_RENDER_HOOK(RegisterPreWorldPrepassBatches);
 	CS_DECLARE_RENDER_HOOK(RegisterPreDeferredLightsImpl);
 	CS_DECLARE_RENDER_HOOK(RegisterPostDeferredLightsImpl);
 	CS_DECLARE_RENDER_HOOK(RegisterPreDeferredComposite);
