@@ -70,6 +70,7 @@ namespace cs::features
 
 		runtime.AddClient({
 			.mode = cert::Mode::kNone,
+			.executePass = "GPUDrivenRenderer::Execute",
 			.wantsTrace = [this] { return WantsTrace(); },
 			.buildSettings = [this] { return BuildSettings(); },
 			.buildRasterSettings = [this] { return BuildRasterSettings(); },
