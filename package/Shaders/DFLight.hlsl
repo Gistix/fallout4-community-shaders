@@ -5,6 +5,10 @@
 #	include "FO4/ScreenSpaceShadowConsumer.hlsli"
 #endif
 
+#if defined(DIRECTIONAL) && defined(RAYTRACED_SHADOWS) && !defined(SHADOW_ONLY)
+#	include "FO4/RaytracedShadowsConsumer.hlsli"
+#endif
+
 #if defined(DIRECTIONAL) && !defined(SHADOW_ONLY)
 #	include "FO4/WorldShadowConsumer.hlsli"
 #endif
@@ -1705,6 +1709,9 @@ float2 goboUV = float2(omniUV.x,
 		float fadeFactor = 1.0 - dist4 * dist4;
 		shadow = fadeFactor * (shadow - 1.0) + 1.0;
 
+#	if defined(RAYTRACED_SHADOWS)
+		shadow = FO4RaytracedSunShadow(input.position.xy, posView, ShadowFadeParam_row0.x, shadow);
+#	endif
 		FO4_SOFT_SHADOW_CAP(softShadow, posView, shadow);
 		const float mapShadow = shadow;
 #	if defined(DIRECTIONAL) && defined(SCREEN_SPACE_SHADOWS)
@@ -2526,6 +2533,9 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 	float3 albedoPremult = albedoSample.w * albedoSample.xyz;
 #	endif
 
+#	if defined(RAYTRACED_SHADOWS)
+			shadow = FO4RaytracedSunShadow(input.position.xy, posView, ShadowFadeParam_row0.x, shadow);
+#	endif
 			FO4_SOFT_SHADOW_CAP(softShadow, posView, shadow);
 			const float mapShadow = shadow;
 #	if defined(DIRECTIONAL) && defined(SCREEN_SPACE_SHADOWS)
@@ -3551,6 +3561,9 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 
 			float shadow = ComputeDirectionalShadow(posView, linearizedDepth);
 
+#	if defined(RAYTRACED_SHADOWS)
+			shadow = FO4RaytracedSunShadow(input.position.xy, posView, ShadowFadeParam_row0.x, shadow);
+#	endif
 			FO4_SOFT_SHADOW_CAP(softShadow, posView, shadow);
 			const float mapShadow = shadow;
 #	if defined(DIRECTIONAL) && defined(SCREEN_SPACE_SHADOWS)

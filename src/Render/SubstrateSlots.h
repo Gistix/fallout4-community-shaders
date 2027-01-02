@@ -134,6 +134,8 @@ namespace cs::render
 	// Per landscape draw: the blend, then color, normal, _s, RMAOS per layer.
 	inline constexpr SlotBlock kLandscapeSeamsSlot{ SlotKind::kTexture, kSlotPixel, true, 104,
 		{ "Weights", "Quad", "Extras[0]", "Extras[1]", "Extras[2]", "Extras[3]", "Extras[4]", "Extras[5]", "Extras[6]", "Extras[7]" } };
+	// The traced sun mask; unbound reads as untraced.
+	inline constexpr SlotBlock kRaytracedShadowsSlot{ SlotKind::kTexture, kSlotPixel, true, 114, { "RaytracedShadowMask" } };
 	// Per decal group; disjoint from the prepass's b8 replay buffer.
 	inline constexpr SlotBlock kTruePBRDecalDrawSlot{ SlotKind::kConstantBuffer, kSlotPixel, false, 8,
 		{ "TruePBRDecalDraw" } };
@@ -201,7 +203,7 @@ namespace cs::render
 		&kDynamicCubemapsSlot, &kDynamicCubemapsCompositionSlot,
 		&kHeightPyramidSlot, &kLlfStrictSlot, &kLlfRasterSlot, &kLlfForwardSlot, &kLlfLocalShadowSlot,
 		&kRaindropSlot, &kSsgiCompositionSlot, &kSsgiSpecularSlot, &kSssConsumerSlot, &kScreenSpaceShadowsSlot,
-		&kLandscapeDisplacementSlot, &kLandscapeSeamsSlot,
+		&kLandscapeDisplacementSlot, &kLandscapeSeamsSlot, &kRaytracedShadowsSlot,
 		&kTerrainBlendingObjectDepthSlot, &kTerrainBlendingLandSlot, &kTerrainBlendingReplaySlot, &kTerrainBlendingReplayVertexSlot, &kVanillaPbrEnvmapTableSlot,
 		&kVanillaPbrAuthoredCubeSlot, &kVolumetricShadowsMapSlot, &kVolumetricShadowsLightsSlot,
 		&kWaterCausticsSlot, &kWaterCausticsSamplerSlot, &kPrepassAuxSlot, &kPrepassRecordSlot,

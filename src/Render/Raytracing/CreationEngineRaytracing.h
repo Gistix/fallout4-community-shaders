@@ -428,6 +428,8 @@ namespace cs::render::cert
 		using UpdateSettingsFn = void (*)(Settings);
 		using SetSharedTexturesFn = void (*)(void* albedo, void* normalRoughness, void* gnmao);
 		using GetSharedTexturesFn = void (*)(SharedTexture& depth, SharedTexture& motionVector, SharedTexture& main);
+		using GetShadowMaskFn = void (*)(SharedTexture& shadowMask);
+		using ExecuteShadowMaskFn = bool (*)();
 		using UpdateJitterFn = void (*)(Float2);
 		using UpdateFeatureDataFn = void (*)(void*, std::uint32_t);
 		using GetRRInputFn = void (*)(void*& diffuseAlbedo, void*& specularAlbedo, void*& specularHitDistance);
@@ -447,6 +449,9 @@ namespace cs::render::cert
 		UpdateJitterFn UpdateJitter = nullptr;
 		UpdateFeatureDataFn UpdateFeatureData = nullptr;
 		GetRRInputFn GetRRInput = nullptr;
+		// Optional: null on runtimes without ray traced shadows.
+		GetShadowMaskFn GetShadowMask = nullptr;
+		ExecuteShadowMaskFn ExecuteShadowMask = nullptr;
 
 		static constexpr const wchar_t* kModuleName = L"CreationEngineRaytracing.dll";
 
@@ -482,6 +487,8 @@ namespace cs::render::cert
 			CS_CERT_REQUIRE(UpdateFeatureData)
 			CS_CERT_REQUIRE(GetRRInput)
 #undef CS_CERT_REQUIRE
+			load(GetShadowMask, "GetShadowMask");
+			load(ExecuteShadowMask, "ExecuteShadowMask");
 			return true;
 		}
 	};

@@ -66,6 +66,9 @@ namespace cs::render::raytracing
 		// Traces this frame; false when nothing was traced. Global illumination reads the game's
 		// G-buffer, so its client calls this after the deferred prepass.
 		[[nodiscard]] bool Trace();
+		[[nodiscard]] bool SupportsShadowMask() const noexcept { return _api.GetShadowMask && _api.ExecuteShadowMask; }
+		// Traces this frame's sun shadows from the game's depth, before the deferred lights. Null when nothing was traced.
+		[[nodiscard]] ID3D11ShaderResourceView* TraceShadowMask();
 
 		[[nodiscard]] ID3D11Device5* Device() const noexcept { return _device11.get(); }
 		[[nodiscard]] ID3D11DeviceContext4* Context() const noexcept { return _context11.get(); }
@@ -94,6 +97,9 @@ namespace cs::render::raytracing
 		bool EnsureResources();
 		bool SetupResources();
 		void BindOutputs();
+		void WrapOutput(Output& a_output, ID3D11Texture2D* a_texture, DXGI_FORMAT a_viewFormat = DXGI_FORMAT_UNKNOWN);
+		// Runs CERT between the D3D11 work before and after it.
+		void Submit(std::string_view a_pass, const std::function<void()>& a_execute);
 		// Follows the upscaler's render size.
 		void UpdateTraceExtent();
 		[[nodiscard]] const Client* SelectClient() const;
@@ -134,6 +140,7 @@ namespace cs::render::raytracing
 		Output _depth;
 		Output _motionVectors;
 		Output _main;
+		Output _shadowMask;  // created by the first shadow trace
 
 		winrt::com_ptr<ID3D11ComputeShader> _cubeToHemiCS;
 		winrt::com_ptr<ID3D11ComputeShader> _convertGBufferCS;

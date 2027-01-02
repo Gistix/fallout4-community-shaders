@@ -77,7 +77,10 @@ namespace cs::render::raytracing
 		}
 
 		// The sky hemisphere CERT samples on ray misses comes from the engine reflection cube.
-		if (!cs::engine::RegisterSkyReflectionCubeConsumer("Raytracing", [this] { return _resourcesReady && SelectClient(); }, true))
+		if (!cs::engine::RegisterSkyReflectionCubeConsumer("Raytracing", [this] {
+				// Shadow rays never sample the sky.
+				const auto* client = _resourcesReady ? SelectClient() : nullptr;
+				return client && client->mode != cert::Mode::kNone; }, true))
 			L->warn("Sky reflection cube unavailable; the raytraced sky stays black.");
 
 		temporal::ray_reconstruction::SetSource([this] { return RayReconstructionInputs(); });
@@ -276,19 +279,21 @@ namespace cs::render::raytracing
 		_api.GetSharedTextures(depth, motionVectors, main);
 		if (!depth.shared || !motionVectors.shared || !main.shared)
 			throw std::runtime_error("CERT returned no shared output textures");
-		const auto wrap = [&](Output& a_output, ID3D11Texture2D* a_texture, DXGI_FORMAT a_viewFormat) {
-			a_output = {};
-			a_output.texture.copy_from(a_texture);
-			D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
-			srvDesc.Format = a_viewFormat == DXGI_FORMAT_UNKNOWN ? Describe(a_texture).Format : a_viewFormat;
-			srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-			srvDesc.Texture2D.MipLevels = 1;
-			DX::ThrowIfFailed(_device11->CreateShaderResourceView(a_texture, &srvDesc, a_output.srv.put()));
-		};
 		const auto depthFormat = Describe(depth.shared).Format;
-		wrap(_depth, depth.shared, depthFormat == DXGI_FORMAT_R32_TYPELESS ? DXGI_FORMAT_R32_FLOAT : DXGI_FORMAT_UNKNOWN);
-		wrap(_motionVectors, motionVectors.shared, DXGI_FORMAT_UNKNOWN);
-		wrap(_main, main.shared, DXGI_FORMAT_UNKNOWN);
+		WrapOutput(_depth, depth.shared, depthFormat == DXGI_FORMAT_R32_TYPELESS ? DXGI_FORMAT_R32_FLOAT : DXGI_FORMAT_UNKNOWN);
+		WrapOutput(_motionVectors, motionVectors.shared);
+		WrapOutput(_main, main.shared);
+	}
+
+	void Runtime::WrapOutput(Output& a_output, ID3D11Texture2D* a_texture, DXGI_FORMAT a_viewFormat)
+	{
+		a_output = {};
+		a_output.texture.copy_from(a_texture);
+		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+		srvDesc.Format = a_viewFormat == DXGI_FORMAT_UNKNOWN ? Describe(a_texture).Format : a_viewFormat;
+		srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+		srvDesc.Texture2D.MipLevels = 1;
+		DX::ThrowIfFailed(_device11->CreateShaderResourceView(a_texture, &srvDesc, a_output.srv.put()));
 	}
 
 	void Runtime::BeginFrame()
@@ -423,20 +428,46 @@ namespace cs::render::raytracing
 			if (_served->mode == cert::Mode::kGlobalIllumination && !ConvertGBuffer())
 				return false;
 
-			annotation::ScopedEvent event(_served->executePass);
-			DX::ThrowIfFailed(_context11->Signal(_fence11.get(), ++_fenceValue));
-			_context11->Flush();
-			DX::ThrowIfFailed(_directQueue->Wait(_fence12.get(), _fenceValue));
-			_api.Execute();
-			_api.PostExecution();
-			DX::ThrowIfFailed(_directQueue->Signal(_fence12.get(), ++_fenceValue));
-			DX::ThrowIfFailed(_context11->Wait(_fence11.get(), _fenceValue));
+			Submit(_served->executePass, [this] { _api.Execute(); });
 			_tracedFrame = engine::GetFrameCount();
 			return true;
 		} catch (const std::exception& error) {
 			Fail(std::format("Raytracing trace failed: {}", error.what()));
 			return false;
 		}
+	}
+
+	ID3D11ShaderResourceView* Runtime::TraceShadowMask()
+	{
+		try {
+			if (!_shadowMask.srv) {
+				cert::SharedTexture mask{};
+				_api.GetShadowMask(mask);
+				if (!mask.shared)
+					throw std::runtime_error("CERT returned no shadow mask");
+				WrapOutput(_shadowMask, mask.shared);
+			}
+			UpdateJitter();
+			_api.UpdateCamera();
+			bool traced = false;
+			Submit(_served->executePass, [&] { traced = _api.ExecuteShadowMask(); });
+			return traced ? _shadowMask.srv.get() : nullptr;
+		} catch (const std::exception& error) {
+			Fail(std::format("Raytracing shadow trace failed: {}", error.what()));
+			return nullptr;
+		}
+	}
+
+	void Runtime::Submit(std::string_view a_pass, const std::function<void()>& a_execute)
+	{
+		annotation::ScopedEvent event(a_pass);
+		DX::ThrowIfFailed(_context11->Signal(_fence11.get(), ++_fenceValue));
+		_context11->Flush();
+		DX::ThrowIfFailed(_directQueue->Wait(_fence12.get(), _fenceValue));
+		a_execute();
+		_api.PostExecution();
+		DX::ThrowIfFailed(_directQueue->Signal(_fence12.get(), ++_fenceValue));
+		DX::ThrowIfFailed(_context11->Wait(_fence11.get(), _fenceValue));
 	}
 
 	void Runtime::UpdateJitter()
